@@ -1,0 +1,6 @@
+Options -Indexes
+RewriteEngine On
+RewriteRule ^(?:config|database|docs|includes|node_modules|screenshots|tests|tools)(?:/|$) - [F,L,NC]
+<FilesMatch "(?i)^(?:\..*|.*\.(?:md|sql|log|bak|zip)|package(?:-lock)?\.json)$">
+    Require all denied
+</FilesMatch>

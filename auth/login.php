@@ -2,15 +2,11 @@
 
 require_once __DIR__ . '/../includes/functions.php';
 
-if (current_user()) {
-    redirect(role_dashboard(current_user()['role_name']));
-}
-
 $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
-    $email = strtolower(trim($_POST['email'] ?? ''));
-    $password = $_POST['password'] ?? '';
+    $email = is_string($_POST['email']??null)?strtolower(trim($_POST['email'])):'';
+    $password = is_string($_POST['password']??null)?$_POST['password']:'';
 
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
         $error = 'Enter a valid email address and password.';
@@ -18,20 +14,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt = db()->prepare('SELECT u.*, r.role_name FROM users u JOIN roles r ON r.role_id = u.role_id WHERE u.email = ?');
         $stmt->execute([$email]);
         $user = $stmt->fetch();
-        if ($user && verify_and_upgrade_password(db(), $user, $password)) {
-            session_regenerate_id(true);
-            $_SESSION['user'] = [
-                'user_id' => (int) $user['user_id'],
-                'full_name' => $user['full_name'],
-                'email' => $user['email'],
-                'role_name' => $user['role_name'],
-            ];
+        if ($user && $user['active'] && verify_and_upgrade_password(db(), $user, $password)) {
+            admin_transaction(db(),function() use ($user) {
+                auto_query(db(),'UPDATE users SET last_login_at=NOW() WHERE user_id=?',[$user['user_id']]);
+                audit_event(db(),$user,'Login','User',(string)$user['user_id'],'Credentials verified.');
+            });
+            login_user($user);
             redirect(role_dashboard($user['role_name']));
         }
         $error = 'Email or password is incorrect.';
     }
+    audit_event(db(),null,'Login Failed','Authentication',null,'Credentials not accepted.','Failure');
 }
 
+$demoAccounts = ['Admin' => 'admin@example.com', 'Technician' => 'technician@example.com', 'Requester' => 'requester@example.com'];
+$demoPasswords = [];
+$demoFile = getenv('IT_DEMO_PASSWORD_FILE');
+if ($demoFile && in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true)
+    && preg_match('/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/iD', $_SERVER['HTTP_HOST'] ?? '')
+    && is_readable($demoFile)) {
+    header('Cache-Control: no-store');
+    $demoPasswords = json_decode(file_get_contents($demoFile), true) ?: [];
+}
 $pageTitle = 'Log in';
 require_once __DIR__ . '/../includes/header.php';
 ?>
@@ -47,11 +51,11 @@ require_once __DIR__ . '/../includes/header.php';
             <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
             <button type="submit">Log in</button>
         </form>
+        <p class="muted">New requester? <a href="<?= BASE_URL ?>/auth/register.php">Create an account</a>.</p>
         <div class="demo-accounts">
-            <strong>Demo accounts</strong>
-            <span>Admin: admin@example.com / admin123</span>
-            <span>Technician: technician@example.com / tech123</span>
-            <span>Requester: requester@example.com / user123</span>
+            <?php foreach ($demoAccounts as $label => $demoEmail): ?>
+                <span><?= e($label) ?>: <?= e($demoEmail) ?><?php if (isset($demoPasswords[$demoEmail])): ?> / Password: <code><?= e($demoPasswords[$demoEmail]) ?></code><?php endif; ?></span>
+            <?php endforeach; ?>
         </div>
     </section>
 </div>
